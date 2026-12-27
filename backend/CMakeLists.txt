@@ -9,6 +9,9 @@ add_library(rudp_protocol
   src/network/udp_socket.cpp
   src/protocol/serializer.cpp
   src/protocol/parser.cpp
+  src/reliability/sender.cpp
+  src/reliability/receiver.cpp
+  src/reliability/retransmission.cpp
 )
 target_include_directories(rudp_protocol PUBLIC src)
 target_compile_options(rudp_protocol PRIVATE -Wall -Wextra -Wpedantic)

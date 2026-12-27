@@ -1,6 +1,8 @@
 #include "network/udp_socket.h"
 #include "protocol/packet.h"
 #include "protocol/parser.h"
+#include "protocol/serializer.h"
+#include "reliability/receiver.h"
 
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -39,6 +41,7 @@ int main(int argc, char* argv[]) {
 
     std::array<char, rudp::kHeaderSize + rudp::kMaxPayloadSize> datagram{};
     std::size_t packets_received = 0;
+    rudp::ReliableReceiver receiver;
     for (;;) {
       sockaddr_in peer{};
       socklen_t peer_length = sizeof(peer);
@@ -56,6 +59,19 @@ int main(int argc, char* argv[]) {
                 << " flags=" << static_cast<unsigned>(packet.header.flags) << '\n';
       if ((packet.header.flags & (rudp::DATA | rudp::FIN)) == 0) {
         throw std::runtime_error("received a packet without DATA or FIN flag");
+      }
+      const auto result = receiver.receive(packet.header);
+      const rudp::PacketHeader ack{0, result.cumulative_ack, 0, 0, rudp::ACK};
+      const auto ack_datagram = rudp::serialize_packet(ack, nullptr, 0);
+      const auto ack_sent = sendto(socket_fd, ack_datagram.data(), ack_datagram.size(), 0,
+                                   reinterpret_cast<const sockaddr*>(&peer), peer_length);
+      if (ack_sent != static_cast<ssize_t>(ack_datagram.size())) {
+        throw std::runtime_error("failed to send ACK");
+      }
+      if (!result.deliver) {
+        std::cout << "discarded: seq=" << packet.header.seq_num
+                  << " cumulative_ack=" << result.cumulative_ack << '\n';
+        continue;
       }
       if ((packet.header.flags & rudp::FIN) != 0) {
         if (packet.header.payload_size != 0) {

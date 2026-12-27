@@ -1,6 +1,6 @@
 #include "network/udp_socket.h"
 #include "protocol/packet.h"
-#include "protocol/serializer.h"
+#include "reliability/sender.h"
 
 #include <unistd.h>
 
@@ -38,25 +38,27 @@ int main(int argc, char* argv[]) {
     }
 
     const int socket_fd = rudp::make_udp_socket();
+    rudp::ReliableSender sender(socket_fd, host, port);
     std::array<char, kChunkSize> chunk{};
     std::size_t packets_sent = 0;
+    std::uint32_t next_sequence = 1;
 
     while (input.read(chunk.data(), chunk.size()) || input.gcount() > 0) {
       const std::size_t bytes_read = static_cast<std::size_t>(input.gcount());
-      const rudp::PacketHeader header{0, 0, 0, static_cast<std::uint16_t>(bytes_read), rudp::DATA};
-      const auto datagram = rudp::serialize_packet(header, chunk.data(), bytes_read);
-      rudp::send_datagram(socket_fd, host, port, datagram.data(), datagram.size());
+      const rudp::PacketHeader header{next_sequence++, 0, 0,
+                                      static_cast<std::uint16_t>(bytes_read), rudp::DATA};
+      sender.send(header, chunk.data());
       ++packets_sent;
     }
     if (!input.eof()) {
       throw std::runtime_error("error while reading input file");
     }
 
-    const rudp::PacketHeader finish{0, 0, 0, 0, rudp::FIN};
-    const auto datagram = rudp::serialize_packet(finish, nullptr, 0);
-    rudp::send_datagram(socket_fd, host, port, datagram.data(), datagram.size());
+    const rudp::PacketHeader finish{next_sequence, 0, 0, 0, rudp::FIN};
+    sender.send(finish, nullptr);
     close(socket_fd);
-    std::cout << "Sent " << packets_sent << " datagrams.\n";
+    std::cout << "Sent " << packets_sent << " datagrams; retransmissions="
+              << sender.retransmissions() << ".\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "udp_client: " << error.what() << '\n';
