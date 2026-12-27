@@ -6,16 +6,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace rudp {
+
+struct PacketToSend { PacketHeader header; std::vector<char> payload; };
 
 class ReliableSender {
  public:
   ReliableSender(int socket_fd, std::string host, std::uint16_t port);
 
-  // Sends one packet and returns once it has been acknowledged.
-  void send(const PacketHeader& header, const char* payload);
+  void send_all(const std::vector<PacketToSend>& packets);
   std::size_t retransmissions() const { return retransmissions_; }
+  const RtoEstimator& rto_estimator() const { return rto_estimator_; }
 
  private:
   int socket_fd_;
@@ -23,6 +26,7 @@ class ReliableSender {
   std::uint16_t port_;
   RtoEstimator rto_estimator_;
   std::size_t retransmissions_ = 0;
+  std::uint16_t peer_window_ = 8;
 };
 
 }  // namespace rudp

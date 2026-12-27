@@ -10,6 +10,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 constexpr std::size_t kChunkSize = 1024;
@@ -42,12 +43,13 @@ int main(int argc, char* argv[]) {
     std::array<char, kChunkSize> chunk{};
     std::size_t packets_sent = 0;
     std::uint32_t next_sequence = 1;
+    std::vector<rudp::PacketToSend> packets;
 
     while (input.read(chunk.data(), chunk.size()) || input.gcount() > 0) {
       const std::size_t bytes_read = static_cast<std::size_t>(input.gcount());
       const rudp::PacketHeader header{next_sequence++, 0, 0,
                                       static_cast<std::uint16_t>(bytes_read), rudp::DATA};
-      sender.send(header, chunk.data());
+      packets.push_back({header, std::vector<char>(chunk.begin(), chunk.begin() + bytes_read)});
       ++packets_sent;
     }
     if (!input.eof()) {
@@ -55,7 +57,8 @@ int main(int argc, char* argv[]) {
     }
 
     const rudp::PacketHeader finish{next_sequence, 0, 0, 0, rudp::FIN};
-    sender.send(finish, nullptr);
+    packets.push_back({finish, {}});
+    sender.send_all(packets);
     close(socket_fd);
     std::cout << "Sent " << packets_sent << " datagrams; retransmissions="
               << sender.retransmissions() << ".\n";

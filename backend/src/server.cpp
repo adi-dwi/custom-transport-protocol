@@ -60,28 +60,31 @@ int main(int argc, char* argv[]) {
       if ((packet.header.flags & (rudp::DATA | rudp::FIN)) == 0) {
         throw std::runtime_error("received a packet without DATA or FIN flag");
       }
-      const auto result = receiver.receive(packet.header);
-      const rudp::PacketHeader ack{0, result.cumulative_ack, 0, 0, rudp::ACK};
+      const auto result = receiver.receive(packet.header, packet.payload);
+      const rudp::PacketHeader ack{0, result.cumulative_ack, result.advertised_window, 0, rudp::ACK};
       const auto ack_datagram = rudp::serialize_packet(ack, nullptr, 0);
       const auto ack_sent = sendto(socket_fd, ack_datagram.data(), ack_datagram.size(), 0,
                                    reinterpret_cast<const sockaddr*>(&peer), peer_length);
       if (ack_sent != static_cast<ssize_t>(ack_datagram.size())) {
         throw std::runtime_error("failed to send ACK");
       }
-      if (!result.deliver) {
+      if (result.delivered.empty()) {
         std::cout << "discarded: seq=" << packet.header.seq_num
                   << " cumulative_ack=" << result.cumulative_ack << '\n';
         continue;
       }
-      if ((packet.header.flags & rudp::FIN) != 0) {
-        if (packet.header.payload_size != 0) {
-          throw std::runtime_error("FIN packet must not contain a payload");
+      bool finished = false;
+      for (const auto& delivered : result.delivered) {
+        if ((delivered.flags & rudp::FIN) != 0) {
+          if (!delivered.payload.empty()) throw std::runtime_error("FIN packet must not contain a payload");
+          finished = true;
+          continue;
         }
-        break;
+        output.write(delivered.payload.data(), delivered.payload.size());
+        if (!output) throw std::runtime_error("failed to write output file");
+        ++packets_received;
       }
-      output.write(packet.payload, packet.header.payload_size);
-      if (!output) throw std::runtime_error("failed to write output file");
-      ++packets_received;
+      if (finished) break;
     }
 
     close(socket_fd);
