@@ -13,6 +13,9 @@ Makefile
 *.dll
 *.exe
 
+# Python cache
+__pycache__/
+
 # IDE and operating system files
 .vscode/
 .idea/

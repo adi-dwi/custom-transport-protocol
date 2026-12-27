@@ -47,6 +47,18 @@ cmp input.bin received.bin
 
 A successful comparison exits with no output. The client reports its retransmission count; both ends print packet/ACK progress.
 
+## Run the tests
+
+The tests need Linux, Python 3.9 or newer, and an internet connection for the first build, which downloads GoogleTest.
+
+```sh
+cmake -S backend -B build -DBUILD_TESTING=ON
+cmake --build build
+cd build && ctest --output-on-failure
+```
+
+Unit tests cover the packet format, receiver, and timeout estimator. The transfer tests run the real client and server, directly and through a relay that loses, duplicates, and reorders packets. GitHub Actions runs everything on each pull request and each push to `main`.
+
 ## Repository structure
 
 ```text
@@ -65,6 +77,11 @@ backend/
       sender.h/.cpp           Sliding-window sender, ACK handling, retransmits
       receiver.h/.cpp         Sequence tracking and out-of-order buffering
       retransmission.h/.cpp   RTT estimator and timeout backoff
+  tests/
+    *_test.cpp               Unit tests
+    transfer_test.py         Tests with the real client and server
+    relay.py                 Simulated bad network used by transfer_test.py
+.github/workflows/tests.yml  Runs the tests on GitHub
 .gitignore                   Excludes local build and generated files
 ```
 

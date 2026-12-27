@@ -21,3 +21,9 @@ target_link_libraries(udp_client PRIVATE rudp_protocol)
 
 add_executable(udp_server src/server.cpp)
 target_link_libraries(udp_server PRIVATE rudp_protocol)
+
+option(BUILD_TESTING "Build the tests" OFF)
+if(BUILD_TESTING)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
