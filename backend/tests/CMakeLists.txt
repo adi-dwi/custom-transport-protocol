@@ -17,3 +17,11 @@ add_executable(unit_tests
 )
 target_link_libraries(unit_tests PRIVATE rudp_protocol GTest::gtest_main)
 gtest_discover_tests(unit_tests)
+
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+foreach(group CleanNetworkTest BadNetworkTest RegressionTest)
+  add_test(NAME ${group}
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/transfer_test.py
+            $<TARGET_FILE_DIR:udp_client> ${group})
+  set_tests_properties(${group} PROPERTIES TIMEOUT 300)
+endforeach()
