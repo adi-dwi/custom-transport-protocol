@@ -46,7 +46,13 @@ void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
       std::array<char, kHeaderSize + kMaxPayloadSize> received{};
       const auto count = recvfrom(socket_fd_, received.data(), received.size(), 0, nullptr, nullptr);
       if (count < 0) throw std::runtime_error("recvfrom failed while waiting for ACK");
-      const auto acknowledgement = parse_packet(received.data(), static_cast<std::size_t>(count));
+      ParsedPacket acknowledgement{};
+      try {
+        acknowledgement = parse_packet(received.data(), static_cast<std::size_t>(count));
+      } catch (const std::runtime_error& error) {
+        std::cerr << "dropped invalid datagram: " << error.what() << '\n';
+        continue;
+      }
       if ((acknowledgement.header.flags & ACK) == 0) continue;
       peer_window_ = acknowledgement.header.window_size;
       const auto acknowledged_at = std::chrono::steady_clock::now();

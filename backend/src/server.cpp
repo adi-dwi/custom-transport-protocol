@@ -15,6 +15,10 @@
 #include <stdexcept>
 
 namespace {
+// One byte larger than any valid packet, so an oversized datagram fails the
+// length check instead of being silently truncated to a valid size.
+using DatagramBuffer = std::array<char, rudp::kHeaderSize + rudp::kMaxPayloadSize + 1>;
+
 std::uint16_t parse_port(const char* text) {
   const unsigned long value = std::stoul(text);
   if (value == 0 || value > 65535) {
@@ -22,6 +26,38 @@ std::uint16_t parse_port(const char* text) {
   }
   return static_cast<std::uint16_t>(value);
 }
+
+// Anyone can send bytes to a UDP port, so an invalid datagram is dropped
+// rather than treated as a fatal error.
+bool parse_transfer_packet(const DatagramBuffer& datagram, std::size_t size,
+                           rudp::ParsedPacket& packet) {
+  try {
+    packet = rudp::parse_packet(datagram.data(), size);
+  } catch (const std::runtime_error& error) {
+    std::cerr << "dropped invalid datagram: " << error.what() << '\n';
+    return false;
+  }
+  if ((packet.header.flags & (rudp::DATA | rudp::FIN)) == 0) {
+    std::cerr << "dropped packet without DATA or FIN flag\n";
+    return false;
+  }
+  if ((packet.header.flags & rudp::FIN) != 0 && packet.header.payload_size != 0) {
+    std::cerr << "dropped FIN packet with a payload\n";
+    return false;
+  }
+  return true;
+}
+
+void send_ack(int socket_fd, const sockaddr_in& peer, const rudp::ReceiveResult& result) {
+  const rudp::PacketHeader ack{0, result.cumulative_ack, result.advertised_window, 0, rudp::ACK};
+  const auto datagram = rudp::serialize_packet(ack, nullptr, 0);
+  const auto sent = sendto(socket_fd, datagram.data(), datagram.size(), 0,
+                           reinterpret_cast<const sockaddr*>(&peer), sizeof(peer));
+  if (sent != static_cast<ssize_t>(datagram.size())) {
+    throw std::runtime_error("failed to send ACK");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -39,7 +75,7 @@ int main(int argc, char* argv[]) {
       throw std::runtime_error("could not open output file");
     }
 
-    std::array<char, rudp::kHeaderSize + rudp::kMaxPayloadSize> datagram{};
+    DatagramBuffer datagram{};
     std::size_t packets_received = 0;
     rudp::ReliableReceiver receiver;
     for (;;) {
@@ -50,24 +86,15 @@ int main(int argc, char* argv[]) {
       if (received < 0) {
         throw std::runtime_error("recvfrom failed");
       }
-      const auto packet = rudp::parse_packet(datagram.data(),
-                                             static_cast<std::size_t>(received));
+      rudp::ParsedPacket packet{};
+      if (!parse_transfer_packet(datagram, static_cast<std::size_t>(received), packet)) continue;
       std::cout << "header: seq=" << packet.header.seq_num
                 << " ack=" << packet.header.ack_num
                 << " window=" << packet.header.window_size
                 << " payload=" << packet.header.payload_size
                 << " flags=" << static_cast<unsigned>(packet.header.flags) << '\n';
-      if ((packet.header.flags & (rudp::DATA | rudp::FIN)) == 0) {
-        throw std::runtime_error("received a packet without DATA or FIN flag");
-      }
       const auto result = receiver.receive(packet.header, packet.payload);
-      const rudp::PacketHeader ack{0, result.cumulative_ack, result.advertised_window, 0, rudp::ACK};
-      const auto ack_datagram = rudp::serialize_packet(ack, nullptr, 0);
-      const auto ack_sent = sendto(socket_fd, ack_datagram.data(), ack_datagram.size(), 0,
-                                   reinterpret_cast<const sockaddr*>(&peer), peer_length);
-      if (ack_sent != static_cast<ssize_t>(ack_datagram.size())) {
-        throw std::runtime_error("failed to send ACK");
-      }
+      send_ack(socket_fd, peer, result);
       if (result.delivered.empty()) {
         std::cout << "discarded: seq=" << packet.header.seq_num
                   << " cumulative_ack=" << result.cumulative_ack << '\n';
@@ -76,7 +103,6 @@ int main(int argc, char* argv[]) {
       bool finished = false;
       for (const auto& delivered : result.delivered) {
         if ((delivered.flags & rudp::FIN) != 0) {
-          if (!delivered.payload.empty()) throw std::runtime_error("FIN packet must not contain a payload");
           finished = true;
           continue;
         }
