@@ -1,4 +1,6 @@
 #include "network/udp_socket.h"
+#include "protocol/packet.h"
+#include "protocol/parser.h"
 
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -11,8 +13,6 @@
 #include <stdexcept>
 
 namespace {
-constexpr std::size_t kMaxDatagramSize = 1024;
-
 std::uint16_t parse_port(const char* text) {
   const unsigned long value = std::stoul(text);
   if (value == 0 || value > 65535) {
@@ -37,7 +37,7 @@ int main(int argc, char* argv[]) {
       throw std::runtime_error("could not open output file");
     }
 
-    std::array<char, kMaxDatagramSize> datagram{};
+    std::array<char, rudp::kHeaderSize + rudp::kMaxPayloadSize> datagram{};
     std::size_t packets_received = 0;
     for (;;) {
       sockaddr_in peer{};
@@ -47,8 +47,23 @@ int main(int argc, char* argv[]) {
       if (received < 0) {
         throw std::runtime_error("recvfrom failed");
       }
-      if (received == 0) break;
-      output.write(datagram.data(), received);
+      const auto packet = rudp::parse_packet(datagram.data(),
+                                             static_cast<std::size_t>(received));
+      std::cout << "header: seq=" << packet.header.seq_num
+                << " ack=" << packet.header.ack_num
+                << " window=" << packet.header.window_size
+                << " payload=" << packet.header.payload_size
+                << " flags=" << static_cast<unsigned>(packet.header.flags) << '\n';
+      if ((packet.header.flags & (rudp::DATA | rudp::FIN)) == 0) {
+        throw std::runtime_error("received a packet without DATA or FIN flag");
+      }
+      if ((packet.header.flags & rudp::FIN) != 0) {
+        if (packet.header.payload_size != 0) {
+          throw std::runtime_error("FIN packet must not contain a payload");
+        }
+        break;
+      }
+      output.write(packet.payload, packet.header.payload_size);
       if (!output) throw std::runtime_error("failed to write output file");
       ++packets_received;
     }
