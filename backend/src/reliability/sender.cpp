@@ -16,12 +16,16 @@
 #include <utility>
 
 namespace rudp {
+namespace {
+// Give up once the oldest packet has been resent this many times without an ACK.
+constexpr int kMaxRetransmissions = 5;
+}  // namespace
 
 ReliableSender::ReliableSender(int socket_fd, std::string host, std::uint16_t port)
     : socket_fd_(socket_fd), host_(std::move(host)), port_(port) {}
 
 void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
-  struct Outstanding { std::vector<char> datagram; std::chrono::steady_clock::time_point sent_at; bool retransmitted; };
+  struct Outstanding { std::vector<char> datagram; std::chrono::steady_clock::time_point sent_at; int retransmissions; };
   constexpr std::size_t kLocalWindow = 8;
   std::map<std::uint32_t, Outstanding> outstanding;
   std::size_t next = 0;
@@ -32,7 +36,7 @@ void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
       auto datagram = serialize_packet(packet.header, packet.payload.data(), packet.payload.size());
       send_datagram(socket_fd_, host_, port_, datagram.data(), datagram.size());
       outstanding.emplace(packet.header.seq_num,
-          Outstanding{std::move(datagram), std::chrono::steady_clock::now(), false});
+          Outstanding{std::move(datagram), std::chrono::steady_clock::now(), 0});
     }
     if (outstanding.empty()) continue;
 
@@ -58,7 +62,7 @@ void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
       const auto acknowledged_at = std::chrono::steady_clock::now();
       while (!outstanding.empty() && outstanding.begin()->first < acknowledgement.header.ack_num) {
         const auto& packet = outstanding.begin()->second;
-        if (!packet.retransmitted) rto_estimator_.record_rtt(
+        if (packet.retransmissions == 0) rto_estimator_.record_rtt(
             std::chrono::duration_cast<std::chrono::milliseconds>(acknowledged_at - packet.sent_at));
         outstanding.erase(outstanding.begin());
       }
@@ -71,9 +75,14 @@ void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
     bool did_retransmit = false;
     for (auto& [sequence, packet] : outstanding) {
       if (timed_out_at - packet.sent_at >= timeout) {
+        if (packet.retransmissions == kMaxRetransmissions) {
+          throw std::runtime_error("gave up: no ACK for seq=" + std::to_string(sequence) +
+                                   " after " + std::to_string(kMaxRetransmissions) +
+                                   " retransmissions; delivery is unconfirmed");
+        }
         send_datagram(socket_fd_, host_, port_, packet.datagram.data(), packet.datagram.size());
         packet.sent_at = timed_out_at;
-        packet.retransmitted = true;
+        ++packet.retransmissions;
         ++retransmissions_;
         did_retransmit = true;
         std::cout << "timeout: seq=" << sequence << " retransmitting\n";
