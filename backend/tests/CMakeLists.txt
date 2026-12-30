@@ -14,6 +14,7 @@ add_executable(unit_tests
   packet_test.cpp
   receiver_test.cpp
   retransmission_test.cpp
+  fast_retransmit_test.cpp
 )
 target_link_libraries(unit_tests PRIVATE rudp_protocol GTest::gtest_main)
 gtest_discover_tests(unit_tests)
