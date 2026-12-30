@@ -1,6 +1,6 @@
 ﻿# Custom Reliable UDP Transport Protocol
 
-A learning project that transfers a file over UDP using a small custom protocol. It adds sequence numbers, cumulative acknowledgements, retransmission, adaptive timeouts, a bounded sliding window, and receiver-side reordering on top of UDP.
+A learning project that transfers a file over UDP using a small custom protocol. It adds sequence numbers, cumulative acknowledgements, retransmission, fast retransmit, adaptive timeouts, a bounded sliding window, and receiver-side reordering on top of UDP.
 
 > This is an educational prototype, not a production transport protocol. Use it on trusted test networks only.
 
@@ -57,7 +57,7 @@ cmake --build build
 cd build && ctest --output-on-failure
 ```
 
-Unit tests cover the packet format, receiver, and timeout estimator. The transfer tests run the real client and server, directly and through a relay that loses, duplicates, and reorders packets. GitHub Actions runs everything on each pull request and each push to `main`.
+Unit tests cover the packet format, receiver, timeout estimator, and repeated ACK counter. The transfer tests run the real client and server, directly and through a relay that loses, duplicates, and reorders packets. GitHub Actions runs everything on each pull request and each push to `main`.
 
 ## Repository structure
 
@@ -75,6 +75,7 @@ backend/
       parser.h/.cpp          Decodes and validates received packets
     reliability/
       sender.h/.cpp           Sliding-window sender, ACK handling, retransmits
+      fast_retransmit.h/.cpp  Counts repeated ACKs to detect a lost packet
       receiver.h/.cpp         Sequence tracking and out-of-order buffering
       retransmission.h/.cpp   RTT estimator and timeout backoff
   tests/
@@ -105,6 +106,7 @@ All multi-byte header values use network byte order. The parser checks that the 
 2. The sender transmits up to eight packets at a time, limited also by the receiver's advertised window.
 3. ACKs are cumulative: an ACK number removes all outstanding packets with lower sequence numbers.
 4. Outstanding packets are retransmitted after timeout. The timeout estimator follows the Jacobson/Karels RTT equations, clamps RTO between 100 ms and 60 s, and doubles RTO after timeout. RTT samples are ignored for retransmitted packets (Karn's algorithm).
+5. Three repeated ACKs for the same packet trigger a fast retransmit: the missing packet is sent again without waiting for its timeout. After a timeout, repeated ACKs caused by the resent packets are ignored.
 
 ### Receiver
 
