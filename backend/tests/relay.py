@@ -16,16 +16,18 @@ class Relay:
     loss and duplicate are probabilities from 0 to 1. jitter is the longest
     random delay in seconds, which also changes the packet order.
     lose_final_acks is how many ACKs for the FIN packet to lose.
+    lose_once is a list of sequence numbers whose first copy is lost.
     junk is a list of datagrams to send to both sides with every tenth packet.
     """
 
     def __init__(self, server_port, loss=0, duplicate=0, jitter=0, lose_final_acks=0,
-                 junk=(), seed=1):
+                 lose_once=(), junk=(), seed=1):
         self.server_address = ("127.0.0.1", server_port)
         self.loss = loss
         self.duplicate = duplicate
         self.jitter = jitter
         self.lose_final_acks = lose_final_acks
+        self.lose_once = set(lose_once)
         self.junk = junk
         self.random = random.Random(seed)
         self.lost = 0
@@ -73,6 +75,11 @@ class Relay:
             if datagram[12] & FIN:
                 self.fin_sequence = int.from_bytes(datagram[:4], "big")
             target, address = self.server_side, self.server_address
+            sequence = int.from_bytes(datagram[:4], "big")
+            if sequence in self.lose_once:
+                self.lose_once.remove(sequence)
+                self.lost += 1
+                return
         else:
             if self._is_final_ack(datagram) and self.final_acks_lost < self.lose_final_acks:
                 self.final_acks_lost += 1

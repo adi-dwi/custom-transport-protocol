@@ -60,14 +60,29 @@ void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
       if ((acknowledgement.header.flags & ACK) == 0) continue;
       peer_window_ = acknowledgement.header.window_size;
       const auto acknowledged_at = std::chrono::steady_clock::now();
+      // Packets held up behind a resent one were not acknowledged promptly, so
+      // they would give RTT samples that are too long.
+      bool resent = false;
       while (!outstanding.empty() && outstanding.begin()->first < acknowledgement.header.ack_num) {
         const auto& packet = outstanding.begin()->second;
-        if (packet.retransmissions == 0) rto_estimator_.record_rtt(
+        resent = resent || packet.retransmissions > 0;
+        if (!resent) rto_estimator_.record_rtt(
             std::chrono::duration_cast<std::chrono::milliseconds>(acknowledged_at - packet.sent_at));
         outstanding.erase(outstanding.begin());
       }
       std::cout << "ack=" << acknowledgement.header.ack_num << " advertised_window="
                 << peer_window_ << " in_flight=" << outstanding.size() << '\n';
+      const bool resend_now = duplicate_acks_.on_ack(acknowledgement.header.ack_num);
+      const auto missing = outstanding.find(acknowledgement.header.ack_num);
+      if (resend_now && missing != outstanding.end() &&
+          missing->second.retransmissions < kMaxRetransmissions) {
+        auto& packet = missing->second;
+        send_datagram(socket_fd_, host_, port_, packet.datagram.data(), packet.datagram.size());
+        packet.sent_at = acknowledged_at;
+        ++packet.retransmissions;
+        ++retransmissions_;
+        std::cout << "fast retransmit: seq=" << missing->first << '\n';
+      }
       continue;
     }
     const auto timeout = rto_estimator_.timeout();
@@ -88,7 +103,10 @@ void ReliableSender::send_all(const std::vector<PacketToSend>& packets) {
         std::cout << "timeout: seq=" << sequence << " retransmitting\n";
       }
     }
-    if (did_retransmit) rto_estimator_.back_off();
+    if (did_retransmit) {
+      rto_estimator_.back_off();
+      duplicate_acks_.on_timeout(outstanding.rbegin()->first);
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol/packet.h"
+#include "reliability/fast_retransmit.h"
 #include "reliability/retransmission.h"
 
 #include <cstddef>
@@ -25,6 +26,7 @@ class ReliableSender {
   std::string host_;
   std::uint16_t port_;
   RtoEstimator rto_estimator_;
+  DuplicateAckCounter duplicate_acks_;
   std::size_t retransmissions_ = 0;
   std::uint16_t peer_window_ = 8;
 };
