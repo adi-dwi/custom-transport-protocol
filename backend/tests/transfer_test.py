@@ -91,6 +91,7 @@ class TransferTestCase(unittest.TestCase):
             client = self.run_client(relay.port)
         self.assertEqual(client.returncode, 0, client.stderr)
         self.assert_file_arrived()
+        self.client_log = client.stdout
         return relay
 
 
@@ -125,6 +126,21 @@ class BadNetworkTest(TransferTestCase):
     def test_everything_at_once(self):
         relay = self.transfer(100_000, loss=0.03, duplicate=0.1, jitter=0.01)
         self.assertGreater(relay.lost, 0)
+
+
+class FastRetransmitTest(TransferTestCase):
+    def test_lost_packet_is_resent_without_a_timeout(self):
+        relay = self.transfer(100_000, lose_once=[1, 40])
+        self.assertEqual(relay.lost, 2)
+        self.assertIn("fast retransmit: seq=1\n", self.client_log)
+        self.assertIn("fast retransmit: seq=40\n", self.client_log)
+        self.assertNotIn("timeout:", self.client_log)
+
+    def test_lost_last_packet_still_uses_the_timeout(self):
+        # Nothing follows FIN, so there are no repeated ACKs.
+        self.transfer(10_000, lose_once=[11])
+        self.assertIn("timeout: seq=11 ", self.client_log)
+        self.assertNotIn("fast retransmit:", self.client_log)
 
 
 class RegressionTest(TransferTestCase):
